@@ -55,7 +55,14 @@ Demo data only · Données de démonstration uniquement.
 
 HELBLOX by rÿxeï · Independent project, not affiliated with Roblox. / Projet indépendant, non affilié à Roblox.
 
+<details>
+<summary>Engine attribution / Attribution du moteur · GPL-3.0</summary>
+
 Based on / basé sur [Roblox Account Manager](https://github.com/evanovar/RobloxAccountManager) by Evanovar and contributors, revision `90591aa643b1415ff5ffeff4df2f7b9e2a0f2715`. Changes / modifications : Qt interface, local privacy controls, launcher coordination, window management and signed updates.
+
+[HELBLOX-Engine-source.zip](https://github.com/ryxeii/HELBLOX/releases/download/v2.5/HELBLOX-Engine-source.zip)
+
+</details>
 
 [GNU GPL v3](Engine/LICENSE) · [Oxanium – SIL OFL](OFL.txt). The portable archive includes corresponding source code and build scripts in **Sources/** and third-party notices in **notices/**. / Les sources correspondantes et scripts de compilation sont dans **Sources/**, les mentions tierces dans **notices/**. [Build / Compilation](BUILD.md).
 

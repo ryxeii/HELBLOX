@@ -1,8 +1,8 @@
 # Windows x64 build / Compilation Windows x64
 
-Extract HELBLOX-source.zip into a clean folder and run the commands below from there. Use the exact upstream Git revision. The matching upstream source snapshot is also provided as Evanovar-source.zip. The preparation step checks the revision and writes its changes only into a generated directory.
+Extract HELBLOX-source.zip into a clean folder and run the commands below from there. Use the exact upstream Git revision. The matching upstream source snapshot is also provided as HELBLOX-Engine-source.zip. The preparation step checks the revision and writes its changes only into a generated directory.
 
-Extraire HELBLOX-source.zip dans un dossier vide et exécuter les commandes ci-dessous depuis ce dossier. Le moteur correspondant est également fourni dans Evanovar-source.zip. La préparation contrôle le commit amont avant d’appliquer ses changements dans un dossier généré, sans modifier le dépôt moteur.
+Extraire HELBLOX-source.zip dans un dossier vide et exécuter les commandes ci-dessous depuis ce dossier. Le moteur correspondant est également fourni dans HELBLOX-Engine-source.zip. La préparation contrôle le commit amont avant d’appliquer ses changements dans un dossier généré, sans modifier le dépôt moteur.
 
 Prerequisites / Prérequis : Windows x64, Git, uv, PowerShell, Python 3.15.3.
 
