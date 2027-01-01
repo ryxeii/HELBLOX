@@ -2,7 +2,9 @@
 
 # HELBLOX 2.5
 
-**[Download for Windows · x64](https://github.com/ryxeii/HELBLOX/releases/download/v2.5/HELBLOX_Portable.zip)** · [Français](README_FR.md) · [Changelog](CHANGELOG.md) · [GPL-3.0](LICENSE)
+**[🌐 Official website](https://ryxeii.github.io/HELBLOX/)** · **[⬇ Download HELBLOX](https://github.com/ryxeii/HELBLOX/releases/latest/download/HELBLOX_Portable.zip)** · [Français](README_FR.md) · [Changelog](CHANGELOG.md) · [GPL-3.0](LICENSE)
+
+Manage your Roblox accounts, games and windows in one Windows x64 interface.
 
 ![HELBLOX — Helyo Gold](5077193A-14ED-4A38-8A2F-3BBB4CF41147.jpg)
 
