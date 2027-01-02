@@ -49,6 +49,10 @@ class Board(QWidget):
         self.setMinimumHeight(210)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
 
+    @staticmethod
+    def indicator(box):
+        return box.topRight()+QPointF(-10,10)
+
     def at(self,e):
         return next((i for i,r in self.cells.items() if r.contains(e.position())),None)
 
@@ -71,8 +75,8 @@ class Board(QWidget):
         if e.type()==QEvent.Type.ToolTip:
             from PySide6.QtWidgets import QToolTip
             for i,box in getattr(self,"cells",{}).items():
-                if (box.topRight()+QPointF(-10,10)-QPointF(e.pos())).manhattanLength()<13:
-                    QToolTip.showText(e.globalPos(),self.owner.account_state(i)[1],self)
+                if (self.indicator(box)-QPointF(e.pos())).manhattanLength()<=12:
+                    QToolTip.showText(e.globalPos(),self.owner.account_state(i)[1],self,QRectF(self.indicator(box)-QPointF(9,9),QSize(18,18)).toAlignedRect())
                     return True
             QToolTip.hideText()
         return super().event(e)
@@ -89,7 +93,7 @@ class Board(QWidget):
         p.setRenderHint(AA)
         p.fillRect(self.rect(),QColor(c[1]))
         self.cells={}
-        ids=[i for i in o.ids if i not in o.lib.get("excluded",[])][:100]
+        ids=[i for i in o.ids if (o.testing or i in o.preview or (not o.preview and not o.bindings)) and i not in o.lib.get("excluded",[])][:100]
         if not ids:
             p.setPen(QColor(c[4]))
             p.drawText(self.rect(),CENTER,o.t("Ajoutez ou incluez des comptes","Add or include accounts"))
@@ -125,7 +129,7 @@ class Board(QWidget):
             p.setPen(Qt.PenStyle.NoPen)
             code,_=o.account_state(i)
             p.setBrush(QColor({"active":"#35C76B","inactive":"#EF4444"}.get(code,"#F59E0B")))
-            p.drawEllipse(box.topRight()+QPointF(-10,10),3,3)
+            p.drawEllipse(self.indicator(box),4,4)
         p.end()
 
 class Scene(QPushButton):

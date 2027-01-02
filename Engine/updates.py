@@ -4,7 +4,7 @@ from pathlib import Path
 import base64,hashlib,json,os,re,shutil,subprocess,sys,tempfile,time
 from urllib.parse import urlsplit
 
-VERSION="2.5"
+VERSION="2.6"
 REPOSITORY="ryxeii/HELBLOX"  # owner/repository
 PUBLIC_KEY="yTqdhmgdETiAcFg/g1kotMwnccZiQhYFbhdVrLlU/iA="  # base64 of the raw 32-byte Ed25519 public key
 LIMIT=300*1024*1024
@@ -103,6 +103,29 @@ def handoff(stage):
     if digest(helper)!=digest(target):raise ValueError("helper")
     subprocess.Popen([helper,"--apply-release",str(target),str(os.getpid())],env=child_env(),cwd=stage)
 
+def restart(target):
+    import psutil,win32gui,win32process,ctypes
+    from ctypes import wintypes
+    from startup import MARK
+    launch=subprocess.Popen([str(target)],cwd=target.parent,env=child_env())
+    # Only the newly launched onefile tree can acknowledge this installation.
+    deadline=time.monotonic()+90
+    while launch.poll() is None and time.monotonic()<deadline:
+        try:
+            children=psutil.Process(launch.pid).children(recursive=True)
+            pids={launch.pid}|{p.pid for p in children if Path(p.exe())==target}
+            found=[]
+            def check(h,_):
+                if win32process.GetWindowThreadProcessId(h)[1] in pids and ctypes.windll.user32.GetPropW(wintypes.HWND(h),MARK):
+                    found.append(h)
+            win32gui.EnumWindows(check,None)
+            if found:
+                time.sleep(2)
+                if launch.poll() is None and win32gui.IsWindow(found[0]):return True
+        except (psutil.Error,OSError,win32gui.error):pass
+        time.sleep(.25)
+    return False
+
 def apply_release():
     import ctypes,psutil
     try:
@@ -118,8 +141,12 @@ def apply_release():
         if digest(target)!=digest(Path(sys.executable)):raise ValueError("version changed")
         def smoke(path):
             return subprocess.run([path,"--smoke"],cwd=path.parent,env=child_env(),timeout=120).returncode==0
-        install(Path(sys.executable).parent,target,smoke)
-        msg="Mise à jour installée. Relancez HELBLOX. / Update installed. Reopen HELBLOX."
+        backup=install(Path(sys.executable).parent,target,smoke)
+        if restart(target):return
+        # Never overwrite a running image or a changed binary.
+        if digest(backup/BINARY)==digest(Path(sys.executable)):
+            os.replace(backup/BINARY,target)
+        raise RuntimeError("restart")
     except Exception:
         msg="Échec de mise à jour. Vérifiez la version et le dossier rollback. / Update failed. Check the version and rollback folder."
     ctypes.windll.user32.MessageBoxW(None,msg,"HELBLOX",0)

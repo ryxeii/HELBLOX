@@ -63,3 +63,31 @@ time.sleep(30)"""
                     if c.poll() is None:c.terminate()
                     c.wait(5)
                     c.stderr.close()
+
+class BindingTests(unittest.TestCase):
+    def test_uid_tracker_window_crosscheck(self):
+        from sessions import confirmed_windows
+        s=Sessions()
+        s.revalidate=lambda proc:True
+        a,b=(101,11.),(102,12.)
+        s.tokens={a:("100","1"),b:("200","2")}
+        s.clients={a:"1",b:"2"}
+        proofs=set()
+        first,second=(*a,800),(*b,700)
+        windows=[second,(103,13.,900),first]
+        bind=lambda:confirmed_windows(windows,s,proofs)
+        self.assertEqual(bind(),{first:"1",second:"2"})
+        windows.append((*a,801))
+        self.assertEqual(bind(),{second:"2"})
+        windows.remove(first)
+        self.assertEqual(bind(),{(*a,801):"1",second:"2"})
+        proofs.add((a,"100","1"))
+        self.assertEqual(bind(),{second:"2"})
+        s.clients[a]="2"
+        self.assertFalse(bind())
+        s.clients[a]="1"
+        s.tokens[a]=("200","1")
+        self.assertFalse(bind())
+        s.tokens.pop(a)
+        s.revalidate=lambda proc:False
+        self.assertFalse(bind())

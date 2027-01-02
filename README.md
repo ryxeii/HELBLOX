@@ -1,6 +1,8 @@
 <p align="center"><img src="docs/helblox/HELBLOX.png" width="88" alt="HELBLOX"></p>
 
-# HELBLOX 2.5
+# HELBLOX 2.6
+
+**Moving from 2.5 to 2.6 requires a one-time manual download.** A limitation in the older updater prevents automatic migration. Exit HELBLOX from the system tray, download HELBLOX_Portable.zip, extract everything to a new folder and run HELBLOX.exe on the same PC and Windows account. Keep your profile and old folder until you verify your accounts and settings. From 2.6 onward, signed updates support optional automatic checks and installation after confirmation.
 
 **[🌐 Official website](https://ryxeii.github.io/HELBLOX/)** · **[⬇ Download HELBLOX](https://github.com/ryxeii/HELBLOX/releases/latest/download/HELBLOX_Portable.zip)** · [Français](README_FR.md) · [Changelog](CHANGELOG.md) · [GPL-3.0](LICENSE)
 
@@ -62,7 +64,7 @@ HELBLOX by rÿxeï · Independent project, not affiliated with Roblox. / Projet 
 
 Based on / basé sur [Roblox Account Manager](https://github.com/evanovar/RobloxAccountManager) by Evanovar and contributors, revision `90591aa643b1415ff5ffeff4df2f7b9e2a0f2715`. Changes / modifications : Qt interface, local privacy controls, launcher coordination, window management and signed updates.
 
-[HELBLOX-Engine-source.zip](https://github.com/ryxeii/HELBLOX/releases/download/v2.5/HELBLOX-Engine-source.zip)
+[HELBLOX-Engine-source.zip](https://github.com/ryxeii/HELBLOX/releases/download/v2.6/HELBLOX-Engine-source.zip)
 
 </details>
 

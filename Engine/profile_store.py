@@ -69,7 +69,7 @@ def initialize(home):
             else:
                 browse="Choisir live275… / Browse…"
                 new="Nouveau profil / New profile"
-                value,ok=QInputDialog.getItem(None,"HELBLOX · 2.5",
+                value,ok=QInputDialog.getItem(None,"HELBLOX · 2.6",
                     "Profil local à conserver / Select local profile",
                     [str(p) for p in choices]+[browse,new],0 if choices else 1,False)
                 if not ok:

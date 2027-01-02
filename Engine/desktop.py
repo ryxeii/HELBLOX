@@ -61,7 +61,7 @@ def run():
     if not testing and ctypes.windll.user32.FindWindowW(None, "Evanovar's Roblox Account Manager"):
         QMessageBox.information(None, "HELBLOX", "Fermez le gestionnaire déjà actif avant d’ouvrir ce profil.")
         return 2
-    os.environ.update(RAM_DATA_DIR=str(data), SE_AVOID_STATS="true",
+    os.environ.update(RAM_DATA_DIR=str(data), SE_AVOID_STATS="true", SE_AVOID_BROWSER_DOWNLOAD="true",
                       SE_CACHE_PATH=str(data / "selenium"), TEMP=str(data), TMP=str(data))
     from vault import migrate
     try:

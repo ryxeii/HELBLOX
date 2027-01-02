@@ -1,3 +1,23 @@
+## HELBLOX 2.6
+
+### Français
+- Groupes de comptes : création, modification, sélection multiple et filtrage.
+- MultiView : association des fenêtres, exclusion et réintégration, indicateurs synchronisés.
+- Auto Rejoin : meilleure reconnaissance des clients déjà lancés et annulation des relances en cours avec Tout arrêter.
+- Connexion isolée dans les navigateurs compatibles, traductions et menus de langue améliorés.
+- Mises à jour signées : contrôle Ed25519 et SHA-256, sauvegarde locale et redémarrage après installation.
+
+**Depuis 2.5** : installez manuellement l’archive portable (voir PORTABLE.md). Si Roblox reste ouvert, les relances peuvent être suspendues après le redémarrage. Consultez Comptes. Les vérifications Roblox restent obligatoires.
+
+### English
+- Account groups: create, edit, select multiple members and filter.
+- MultiView: window matching, exclusion and reintegration, synchronized status indicators.
+- Auto Rejoin: improved recognition of running clients and cancellation of pending launches with Stop All.
+- Isolated sign-in in compatible browsers, language menu and translation improvements.
+- Signed updates: Ed25519 and SHA-256 verification, local backup and automatic restart after installation.
+
+**From 2.5**: install the portable archive manually (see PORTABLE.md). If Roblox stays open, automatic reconnects may pause after restart. Check Accounts. Roblox verification requirements still apply.
+
 ## 2.5
 MultiView exclusions and status, inline game search, shared language picker, independent cursor effect, animation resume and logo mask corrections.
 

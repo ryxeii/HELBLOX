@@ -159,7 +159,7 @@ def inventory(roles=None):
                 continue
         if universal and not candidates:
             continue
-        visible,_,hwnd=max(candidates,default=(False,0,0))
+        visible,_,hwnd=candidates[0] if len(candidates)==1 else (False,0,0)
         result[(pid,birth,hwnd)]=(proc,visible)
         if roles is not None:
             roles[pid]=tray
@@ -192,6 +192,8 @@ class Placement:
         self.note=""
         self.use_frame=True
         self.include=lambda key: True
+        self.guard=lambda key:same(key)
+        self.by_uid=False
         self.slots={}
         self.identities={}
         self.ranks={}
@@ -200,6 +202,8 @@ class Placement:
         # Keep surviving process ranks across HWND changes, and fill vacant
         # ranks before appending. Account identity, when reliable, wins.
         keys=list(keys)
+        if self.by_uid:
+            return sorted(keys,key=lambda k:self.slots[self.identities[k]])
         order={}
         used=set()
         for key in keys:
@@ -226,7 +230,7 @@ class Placement:
         failed=[]
         for key,rect in self.goal.items():
             h=key[2]
-            if not same(key) or not normal(h):
+            if not self.include(key) or not self.guard(key) or not normal(h):
                 failed.append("—")
                 continue
             actual=visible_rect(h) if self.use_frame else win32gui.GetWindowRect(h)
@@ -244,6 +248,61 @@ class Placement:
         x,y,r,b=(v+o-f for v,o,f in zip(rect,raw,seen))
         win32gui.SetWindowPos(h,0,x,y,r-x,b-y,FLAGS)
 
+    def release_window(self,key):
+        h=key[2]
+        saved=self.original.pop(key,None)
+        previous=self.goal.pop(key,None)
+        if self.include(key) or not self.guard(key):return
+        try:
+            monitor=win32api.GetMonitorInfo(win32api.MonitorFromWindow(h,2))
+            l,t,r,b=monitor["Work"]
+            width,height=r-l,b-t
+            rect=None
+            if saved:
+                placement,raw=saved
+                if placement[1]==win32con.SW_SHOWNORMAL:rect=raw
+                else:
+                    # rcNormalPosition uses workspace rather than screen coordinates.
+                    dx,dy=l-monitor["Monitor"][0],t-monitor["Monitor"][1]
+                    x,y,u,v=placement[4]
+                    rect=x+dx,y+dy,u+dx,v+dy
+            w,d=dimensions(rect) if rect else (0,0)
+            if (not (0<w<=width and 0<d<=height) or (w>=width*.97 and d>=height*.97)
+                    or (previous and w<=dimensions(previous)[0]+24 and d<=dimensions(previous)[1]+24)):
+                w,d=round(width*.65),round(height*.65)
+                rect=None
+            if rect and l<=rect[0]<=r-w and t<=rect[1]<=b-d:x,y=rect[:2]
+            else:x,y=l+(width-w)//2,t+(height-d)//2
+            if not self.guard(key):return
+            if not normal(h):show_window_async(h,win32con.SW_RESTORE)
+            win32gui.SetWindowPos(h,win32con.HWND_TOP,x,y,w,d,win32con.SWP_NOSENDCHANGING|win32con.SWP_SHOWWINDOW)
+            try:win32gui.SetForegroundWindow(h)
+            except win32gui.error:pass
+        except win32gui.error:pass
+
+    def uncover(self,key):
+        """Keep the released window above overlapping grid clients, without focus."""
+        h=key[2]
+        try:
+            if self.include(key) or not self.guard(key) or not win32gui.IsWindowVisible(h):return
+            if win32gui.GetWindowLong(h,-20)&win32con.WS_EX_TOPMOST:return
+            left,top,right,bottom=win32gui.GetWindowRect(h)
+            grid={k[2]:k for k in self.goal if self.include(k)}
+            above=win32gui.GetWindow(h,win32con.GW_HWNDPREV)
+            seen=set()
+            while above and above not in seen and grid:
+                seen.add(above)
+                previous=win32gui.GetWindow(above,win32con.GW_HWNDPREV)
+                other=grid.pop(above,None)
+                if other and win32gui.IsWindowVisible(above) and not win32gui.GetWindowLong(above,-20)&win32con.WS_EX_TOPMOST:
+                    x,y,r,b=win32gui.GetWindowRect(above)
+                    if min(right,r)>max(left,x) and min(bottom,b)>max(top,y):
+                        if self.guard(other) and self.guard(key):
+                            win32gui.SetWindowPos(above,h,0,0,0,0,win32con.SWP_NOACTIVATE|win32con.SWP_NOSIZE|win32con.SWP_NOMOVE)
+                above=previous
+        except win32gui.error:
+            return
+
     def control(self, targets, action):
         changed=0
         for key,(proc,visible) in inventory().items():
@@ -253,6 +312,8 @@ class Placement:
             try:
                 if win32process.GetWindowThreadProcessId(h)[1]!=pid:
                     continue
+                if action!="close" and not self.guard(key):continue
+                if action=="hide" and not self.include(key):continue
                 if action=="close" and same(key):
                     win32gui.PostMessage(h,win32con.WM_CLOSE,0,0)
                 elif action=="hide" and visible:
@@ -282,7 +343,7 @@ class Placement:
         moved=0
         for index,key in enumerate(targets):
             h=key[2]
-            if not same(key) or not eligible(h):
+            if not self.include(key) or not self.guard(key) or not eligible(h):
                 continue
             if restore:
                 if key not in self.original:
@@ -348,7 +409,7 @@ class Watch:
             self.refusal.pop(key,None)
             return
         rw,rh=dimensions(win32gui.GetWindowRect(h))
-        if min(rw+dx,rh+dy)>0 and n<12 and same(key):
+        if min(rw+dx,rh+dy)>0 and n<12 and self.placement.include(key) and self.placement.guard(key):
             self.refusal[key]=(now+(.04 if n<3 else .16 if n<8 else .5),n+1)
             win32gui.SetWindowPos(h,0,0,0,rw+dx,rh+dy,FLAGS|2)
 

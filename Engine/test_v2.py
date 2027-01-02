@@ -55,12 +55,12 @@ class Conflict(unittest.TestCase):
     def test_windows_eligibility(self):
         from types import SimpleNamespace
         from studio import Studio
-        h=SimpleNamespace(names={"44":"Example"},owned={(51,101.5):"44"},lib={})
+        h=SimpleNamespace(names={"44":"Example"},bindings={(51,101.5,991):"44"},lib={})
         self.assertTrue(Studio.include(h,(51,101.5,991)))
-        self.assertFalse(Studio.include(h,(51,108.1,991)))  # PID reuse
-        h.lib.update(external=True,excluded=["44"])
-        self.assertFalse(Studio.include(h,(51,101.5,992)))
-        self.assertTrue(Studio.include(h,(52,108.1,993)))
+        for k in ((51,108.1,991),(51,101.5,992),(52,108.1,993)):
+            self.assertFalse(Studio.include(h,k))
+        h.lib.update(excluded=["44"])
+        self.assertFalse(Studio.include(h,(51,101.5,991)))
 
     def test_stop_during_queue(self):
         from classes.account_manager import RobloxAccountManager

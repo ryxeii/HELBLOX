@@ -9,7 +9,7 @@ from PySide6.QtGui import QImage
 
 root = pathlib.Path(__file__).resolve().parents[1]
 repo = root / "RobloxAccountManager"
-target = root / ".cache" / "hb-source-25"
+target = root / ".cache" / "hb-source-26"
 tag = "90591aa643b1415ff5ffeff4df2f7b9e2a0f2715"
 
 
@@ -41,6 +41,21 @@ def prepare():
             data=data.replace(b'            return self._launch_roblox(',
                 b'            if _hb_check and not _hb_check(): return False\n            return self._launch_roblox(')
             assert b"_hb_check=None" in data and b"not _hb_check()" in data
+            marker=b"                    instance_script = javascript_list"
+            assert data.count(marker)==1
+            data=data.replace(marker,b"                    from signin_browser import check_login_page\n                    check_login_page(driver)\n"+marker)
+            data=data.replace(b'"The browser opened but the Roblox login page could not be loaded.",',
+                b'"Roblox: priority shed. Reessayez plus tard / Please try again later." if str(e)=="ROBLOX_PRIORITY_SHED" else "Roblox login page unavailable.",')
+            start=data.index(b"    def add_account(")
+            end=data.index(b"                if not setup_result:",start)
+            begin=data.index(b"                setup_result = self.setup_browser_driver(",start,end)
+            data=data[:begin]+b"""                if browser is None and not browser_path:
+                    from signin_browser import setup
+                    setup_result = setup(self)
+                else:
+                    setup_result = self.setup_browser_driver(browser=browser, browser_path=browser_path, interactive=True)
+"""+data[end:]
+            data=data.replace(b"            return self._launch_roblox(",b"            from stats_preference import disable_stats\n            disable_stats()\n            return self._launch_roblox(")
         if path=="src/classes/roblox_api.py":
             # Never include a private link, token fragment or resolver exception.
             for fragment in (b"Resolving share link code:",b"Private server (link code:",b"resolve-link request failed:",b"Failed to resolve share URL:"):
@@ -55,6 +70,26 @@ def prepare():
         if path=="src/features/auto_rejoin.py":
             data=data.replace(b"                self.account, place_id, private_server,\n                launcher_preference=",b"                self.account, place_id, private_server, _hb_stop=self._stop,\n                launcher_preference=")
             assert b"_hb_stop=self._stop" in data
+            marker=b"                if candidates:\n"
+            assert data.count(marker)==1
+            data=data.replace(marker,b"""                if tracker and hasattr(self, "evidence"):
+                    candidates.update(key for key,(tag,stage) in self.evidence.snapshot.items()
+                                      if tag==tracker and stage in ("loading","active"))
+                if candidates:
+""")
+            # A late client must not be killed on a tracking timeout.
+            begin=data.index(b"            for identity in matching_identities:")
+            end=data.index(b"            return False\n        finally:",begin)
+            data=data[:begin]+b"            if matching_identities:\n                self._emit('ERROR: late client detected')\n"+data[end:]
+            marker=b"            if not ok:\n                return False\n\n            launched_at"
+            assert marker in data
+            data=data.replace(marker,b"""            if not ok:
+                if getattr(ok,"code","") in {"COOKIE_INVALID","CAPTCHA_REQUIRED","CHALLENGE_REQUIRED","FORBIDDEN","ACCOUNT_BANNED","ACCESS_DENIED","PRIVATE_SERVER_INVALID"} :
+                    self._stop.set()
+                    self._emit("ERROR: access restricted")
+                return False
+
+            launched_at""")
             # Never adopt or terminate an independently opened client.
             data=data.replace(b"return set(found) | _launched_processes_for_user",b"return _launched_processes_for_user")
             data=data.replace(b"    found = scan_pid_uid_map(wanted).get(normalized_user_id, set())",b"")
@@ -71,6 +106,9 @@ def prepare():
         if path=="src/utils/ui.py":
             data=data.replace(b"Evanovar's Roblox Account Manager",b"HELBLOX").replace(b"Evanovar RAM",b"HELBLOX")
         if path=="src/features/account_actions.py":
+            start=data.index(b"    browser_result = get_browser_result()",data.index(b"def add_account_browser("))
+            end=data.index(b"    def _worker()",start)
+            data=data[:start]+b"    browser = None\n"+data[end:]
             data=data.replace(b'settings.get("launch_delay_seconds", 0.5)',b'settings.get("launch_delay_seconds", 1.0)')
             start=data.index(b"def get_launch_delay_seconds(")
             end=data.index(b"def _wait_between_launches(",start)

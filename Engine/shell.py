@@ -238,8 +238,10 @@ class Helblox(ui.AccountManagerUIQt):
                 return uid not in self.paused_accounts and not self.launch_paused and (stop is None or not stop.is_set()) and self.epoch==epoch and uid==str(self.manager.accounts.get(username,{}).get("user_id"))
             if not permitted():
                 return False
-            result=self.gate.run(uid,lambda u: ar.find_running_processes_for_user(self.manager,u),
+            result=self.gate.run(uid,lambda u: u in getattr(self,"owned",{}).values() or ar.find_running_processes_for_user(self.manager,u),
                 lambda:original_launch(username,*args,**kwargs,_hb_check=permitted))
+            if stop is not None and stop is not self.cancel and getattr(result,"code","")=="AUTH_REQUEST_FAILED" and getattr(result,"retryable",False):
+                return result
             if getattr(result,"code","") in {"AUTH_REQUEST_FAILED","COOKIE_INVALID","CAPTCHA_REQUIRED","CHALLENGE_REQUIRED"}:
                 if stop is not None and stop is not self.cancel:stop.set()
                 if result.code in {"CAPTCHA_REQUIRED","CHALLENGE_REQUIRED"}:

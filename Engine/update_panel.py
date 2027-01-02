@@ -18,6 +18,11 @@ class Updater(QObject):
         self.finished.connect(self.done)
         self.amount.connect(self.progress)
         self.value=0
+        self.outcome=prefs.get("hb_update_outcome","")
+        if not owner.testing and prefs.get("hb_update_target")==updates.VERSION:
+            self.outcome="current"
+            prefs.save("hb_update_outcome","current")
+            prefs.save("hb_update_target","")
         if not owner.testing:QTimer.singleShot(4500,self.automatic)
 
     def automatic(self):
@@ -36,6 +41,9 @@ class Updater(QObject):
         self.last_label=QLabel(objectName="muted")
         self.check_button=button(t("Rechercher une mise à jour","Check for updates"),lambda:self.check(True))
         row(layout,self.last_label,None,self.check_button)
+        self.message=QLabel()
+        self.message.setWordWrap(True)
+        layout.addWidget(self.message)
         self.bar=QProgressBar()
         layout.addWidget(self.bar)
         box.addWidget(frame)
@@ -44,16 +52,26 @@ class Updater(QObject):
     def refresh(self):
         if self.owner.current!="Settings" or not hasattr(self,"bar"):return
         t=self.owner.t
-        stamp=datetime.fromtimestamp(self.last()).strftime("%d/%m/%Y %H:%M") if self.last() else t("jamais","never")
-        self.last_label.setText(t("Dernière vérification : ","Last check: ")+stamp)
+        def stamp(value):
+            return datetime.fromtimestamp(value).strftime("%d/%m/%Y %H:%M:%S") if value else t("jamais","never")
+        self.last_label.setText(t("Dernière tentative : ","Last attempt: ")+stamp(self.last())+"\n"+
+            t("Dernière réussite : ","Last success: ")+stamp(prefs.get("hb_update_success",0)))
+        messages={"check":("Vérification en cours…","Checking for updates…"),
+                  "download":("Téléchargement…","Downloading…"),
+                  "current":("Votre logiciel est à jour.","Your software is up to date."),
+                  "available":("Nouvelle version disponible.","An update is available."),
+                  "error":("Impossible de vérifier les mises à jour.","Unable to check for updates."),
+                  "network":("Téléchargement interrompu.","Download interrupted."),
+                  "security":("Échec du contrôle de sécurité.","Security verification failed.")}
+        self.message.setText(t(*messages.get(self.busy or self.outcome,("",""))))
         self.check_button.setEnabled(not self.busy)
-        self.bar.setVisible(self.busy=="download")
+        self.bar.setVisible(bool(self.busy))
         self.progress(self.value)
 
     def progress(self,n):
         self.value=n
         if self.owner.current=="Settings" and hasattr(self,"bar"):
-            self.bar.setMaximum(0 if n<0 else 100)
+            self.bar.setMaximum(0 if self.busy=="check" or n<0 else 100)
             self.bar.setValue(max(0,n))
 
     def run(self,kind,fn,manual=True):
@@ -62,6 +80,7 @@ class Updater(QObject):
         self.refresh()
         def work():
             try:result=fn()
+            except ValueError:result="security"
             except Exception:result=False
             try:self.finished.emit(kind,result,manual)
             except RuntimeError:pass
@@ -69,26 +88,31 @@ class Updater(QObject):
 
     def check(self,manual=True):
         if self.busy:return
-        if not updates.configured():
-            if manual:self.owner.toast(self.owner.t("Mises à jour non configurées","Updates not configured"))
-            return
         prefs.save("hb_update_last",int(time.time()))
         self.run("check",updates.latest,manual)
 
     def done(self,kind,result,manual):
         self.busy=False
+        if result=="security":self.outcome="security"
+        elif result is False:self.outcome="error" if kind=="check" else "network"
+        elif kind=="check":
+            self.outcome="available" if result else "current"
+            prefs.save("hb_update_success",int(time.time()))
+        prefs.save("hb_update_outcome",self.outcome)
         self.refresh()
         w=self.owner
         t=w.t
-        if result is False:
-            if manual:w.toast(t("Mise à jour indisponible ou non vérifiée","Update unavailable or unverified"))
+        if result is False or result=="security":
+            if manual and w.current!="Settings":w.toast(t("Échec de la mise à jour","Update failed"))
             return
         if kind=="download":
-            from layout import live_players
-            if live_players() or w.busy or w.waiting or w.gate.pending:
-                w.toast(t("Fermez vos sessions avant la mise à jour","Close sessions before updating"))
+            if w.busy or w.waiting or w.gate.pending or w.stopping or w.retrying:
+                w.toast(t("Attendez la fin des lancements ou reconnexions","Wait for launches or reconnects to finish"))
                 return
-            try:updates.handoff(result)
+            try:
+                import json
+                prefs.save("hb_update_target",json.loads((result/"release.json").read_bytes())["version"])
+                updates.handoff(result)
             except Exception:
                 w.toast(t("Installation impossible","Cannot install update"))
                 return
@@ -104,7 +128,7 @@ class Updater(QObject):
         notes=QTextBrowser()
         notes.setPlainText(str(meta.get("notes_en" if w.language.english else "notes_fr",""))[:5000])
         form.addRow(t("Nouveautés","What's new"),notes)
-        form.addRow(QLabel(t("HELBLOX se fermera pour l’installation.","HELBLOX will close to install.")))
+        form.addRow(QLabel(t("HELBLOX redémarrera après installation.","HELBLOX will restart after installation.")))
         from PySide6.QtWidgets import QDialogButtonBox
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText(t("Mettre à jour","Update"))
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(t("Plus tard","Later"))

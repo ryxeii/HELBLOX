@@ -5,7 +5,7 @@ from time import monotonic,time
 from ctypes import wintypes
 from startup import RESTORE
 from catalog import PICKS,covers
-from sessions import Sessions,Drain,state,GameEvidence
+from sessions import confirmed_windows,Sessions,Drain,state,GameEvidence
 from layout import live_players
 from functools import partial
 from uuid import uuid4
@@ -78,9 +78,84 @@ def toggle(text,value,change):
     widget.toggled.connect(change)
     return widget
 
+class InclusionMenu(QMenu):
+    """Keep the live checklist open while the user changes multiple rows."""
+    def mouseReleaseEvent(self,event):
+        action=self.actionAt(event.pos())
+        if event.button()==Qt.MouseButton.LeftButton and action and action.isCheckable():
+            action.trigger()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self,event):
+        if event.key()==Qt.Key.Key_Space and self.activeAction():
+            self.activeAction().trigger()
+            return
+        super().keyPressEvent(event)
+
+
+class Members(QListWidget):
+    def __init__(self):
+        super().__init__()
+        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.last=None
+        self.scroll=QTimer(self,interval=55)
+        self.scroll.timeout.connect(self.extend)
+
+    def mousePressEvent(self,e):
+        if e.button()!=Qt.MouseButton.LeftButton:return
+        item=self.itemAt(e.pos())
+        if not item:return
+        self.value=Qt.CheckState.Unchecked if item.checkState()==Qt.CheckState.Checked else Qt.CheckState.Checked
+        self.visited=set()
+        self.last=self.row(item)
+        self.paint_to(self.last)
+        self.scroll.start()
+
+    def paint_to(self,row):
+        for k in range(min(row,self.last),max(row,self.last)+1):
+            if k not in self.visited:
+                self.visited.add(k)
+                self.item(k).setCheckState(self.value)
+        self.last=row
+
+    def extend(self):
+        if not QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
+            self.finish()
+            return
+        pos=self.viewport().mapFromGlobal(QCursor.pos())
+        bar=self.verticalScrollBar()
+        if pos.y()<0:bar.setValue(bar.value()-bar.singleStep())
+        elif pos.y()>=self.viewport().height():bar.setValue(bar.value()+bar.singleStep())
+        self.follow(pos.y())
+
+    def follow(self,y):
+        if self.last is None:return
+        y=max(0,min(self.viewport().height()-1,y))
+        item=self.itemAt(5,y)
+        self.paint_to(self.row(item) if item else self.count()-1)
+
+    def mouseMoveEvent(self,e):
+        if e.buttons() & Qt.MouseButton.LeftButton:self.follow(e.pos().y())
+
+    def mouseDoubleClickEvent(self,e):
+        self.mousePressEvent(e)
+
+    def finish(self):
+        self.scroll.stop()
+        self.last=None
+
+    def mouseReleaseEvent(self,e):
+        if e.button()==Qt.MouseButton.LeftButton:
+            self.follow(e.pos().y())
+            self.finish()
+
+
 class Studio(Helblox):
     pages=dict(Home="Accueil", Accounts="Comptes", Games="Jeux", Optimizer="Optimisation",
                MultiView="MultiView",Settings="Paramètres",About="À propos")
+    worker_event=Signal(object,str,str)
     intervention=Signal(str)
     challenge=Signal(str)
     done=Signal(str,bool,int)
@@ -90,8 +165,11 @@ class Studio(Helblox):
         self.cursor_effect=prefs.get("hb_cursor",True)
         self.lib=prefs.get("hb_library",{})
         self.owned={}
+        self.restored_once=False
+        self.resume_guard=False
         self.drag_origin=None
-        self.external_excluded=set()
+        self.bindings={}
+        self.preview=set()
         self.paused_accounts=set(self.lib.get("human_check",[]))
         self.acknowledged=set()
         self.revealed=set()
@@ -125,6 +203,8 @@ class Studio(Helblox):
         self.game_labels={}
         self.t=self.tr2
         super().__init__(*args,**kw)
+        self.placement.guard=self.verified
+        self.placement.by_uid=True
         self.ready=True
         from identity import install
         install(self,self.official_icon)
@@ -133,13 +213,16 @@ class Studio(Helblox):
             register(self)
             record("ready")
         self.done.connect(self.completed)
+        self.worker_event.connect(self.accept_worker_status)
         self.challenge.connect(self.flag_name)
         self.alert_dot=QLabel(self.nav["Accounts"])
         self.alert_dot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.alert_dot.setStyleSheet("background:#ed354d;border-radius:5px;border:none;")
         self.alert_dot.setFixedSize(10,10)
-        self.alert_dot.move(4,5)
-        self.alert_dot.setVisible(bool(self.paused_accounts))
+        alerts=QHBoxLayout(self.nav["Accounts"])
+        alerts.setContentsMargins(0,0,12,0)
+        alerts.addStretch()
+        alerts.addWidget(self.alert_dot)
+        self.alert_dot.hide()
         self.intervention.connect(lambda name:QMessageBox.warning(self,"HELBLOX",name+self.t(
             " : vérifiez la connexion dans le navigateur avant de relancer.",
             ": check sign-in in your browser before launching again.")))
@@ -513,7 +596,7 @@ class Studio(Helblox):
         self.rank()
 
     def rank(self):
-        self.placement.slots={self.names[i].casefold():k for k,i in enumerate(self.ids)}
+        self.placement.slots={i:k for k,i in enumerate(self.ids)}
 
     def _on_add_done_main(self,result):
         if result:self._refresh_account_list()
@@ -567,13 +650,18 @@ class Studio(Helblox):
         for k,g in enumerate(self.groups.values(),1):combo.setItemData(k,QColor(g["color"]),Qt.ItemDataRole.ForegroundRole)
         line=row(box,combo,button("+",lambda:self.edit_group("")))
         if group:line.addWidget(button("•••",lambda:self.edit_group(group)))
-        self.reveal_button=button(t("Afficher tout","Show all"),lambda:self.visibility("show",self.ids,False))
+        self.reveal_button=button(t("Afficher tout","Show all"),lambda:self.visibility("show",self.ids))
         self.reveal_button.setToolTip(t("Afficher les fenêtres gérées sans modifier les préférences","Show managed windows without changing preferences"))
         line.addWidget(self.reveal_button)
         line.addStretch()
         line.addWidget(QLabel("Auto Rejoin"))
         for state,label in [(True,t("Tout activer","Enable All")),(False,t("Désactiver","Disable All"))]:
             line.addWidget(button(label,partial(self.rejoin,self.ids,state)))
+        self.resume_warning=QLabel(self.resume_message())
+        self.resume_warning.setWordWrap(True)
+        self.resume_warning.setStyleSheet("color:#F59E0B;font-weight:600")
+        self.resume_warning.setVisible(self.resume_guard)
+        box.addWidget(self.resume_warning)
         from account_list import AccountList
         self.list=AccountList(self)
         self.list.setDragEnabled(False)
@@ -624,6 +712,7 @@ class Studio(Helblox):
             item.setSelected(i in self.lib.get("selected",[]))
             check.setChecked(item.isSelected())
         self.filter_names(self.search)
+        self.lib["selected"]=[i for i in self.visible_ids() if i in self.lib.get("selected",[])]
         self.list.itemSelectionChanged.connect(self.selected)
         box.addWidget(self.list,1)
         if not self.ids:
@@ -646,21 +735,32 @@ class Studio(Helblox):
 
     def filter_names(self,text):
         self.search=text
-        for k,i in enumerate(self.ids):
-            self.list.item(k).setHidden(text.casefold() not in self.names[i].casefold())
+        group=self.groups.get(self.lib.get("group"))
+        members=set(group["members"] if group else self.ids)
+        from PySide6.QtCore import QSignalBlocker
+        with QSignalBlocker(self.list):
+            for k,i in enumerate(self.ids):
+                item=self.list.item(k)
+                hide=i not in members or text.casefold() not in self.names[i].casefold()
+                item.setHidden(hide)
+                if hide:item.setSelected(False)
+        if self.list.isVisible():self.selected()
+
+    def visible_ids(self):
+        return [i for k,i in enumerate(self.ids) if not self.list.item(k).isHidden()]
 
     def select_all(self):
         from PySide6.QtCore import QSignalBlocker
-        select=not all(self.list.item(k).isSelected() for k in range(len(self.ids)))
+        select=not all(self.list.item(k).isSelected() for k in range(len(self.ids)) if not self.list.item(k).isHidden())
         with QSignalBlocker(self.list):
-            for k in range(len(self.ids)):self.list.item(k).setSelected(select)
+            for k in range(len(self.ids)):self.list.item(k).setSelected(select and not self.list.item(k).isHidden())
         self.selected()
 
     def selected(self,commit=True):
         from PySide6.QtCore import QSignalBlocker
         selected=[]
         for k,i in enumerate(self.ids):
-            value=self.list.item(k).isSelected()
+            value=self.list.item(k).isSelected() and not self.list.item(k).isHidden()
             with QSignalBlocker(self.checks[i]):self.checks[i].setChecked(value)
             if value:selected.append(i)
         self.lib["selected"]=selected
@@ -670,7 +770,8 @@ class Studio(Helblox):
         self.progress()
 
     def group(self,key):
-        self.save(group=key,selected=self.groups[key]["members"] if key else self.ids[:])
+        self.search=""
+        self.save(group=key,selected=[i for i in self.ids if not key or i in self.groups[key]["members"]])
         self.reload()
 
     def actions(self,i):
@@ -686,8 +787,8 @@ class Studio(Helblox):
                 if on:g["members"].append(i)
                 else:g["members"].remove(i)
                 self.save()
-                self.summary()
-            a.triggered.connect(membership)
+                self.reload()
+            a.toggled.connect(membership)
         menu.addAction(self.t("Supprimer le compte","Remove account"),partial(self.remove,i))
         menu.exec(QCursor.pos())
         menu.deleteLater()
@@ -764,27 +865,50 @@ class Studio(Helblox):
             buttons.addButton(self.t("Supprimer","Delete"),QDialogButtonBox.ButtonRole.DestructiveRole).clicked.connect(remove)
         return d,form,buttons
 
-    def checklist(self,labels,values):
-        items=QListWidget()
+    def checklist(self,labels,values,group=False):
+        items=Members() if group else QListWidget()
         items.setMaximumHeight(150)
         for key,label in labels.items():
             item=QListWidgetItem(label,items)
+            if group:item.setIcon(QIcon(self.avatar(key)))
             item.setCheckState(Qt.CheckState.Checked if key in values else Qt.CheckState.Unchecked)
         return items,lambda:[key for k,key in enumerate(labels) if items.item(k).checkState()==Qt.CheckState.Checked]
 
     def edit_group(self,key):
         g=self.groups.get(key,{})
-        d,f,b=self.editor(self.t("Groupe","Group"),(lambda:self.groups.pop(key)) if key else None)
-        name=QLineEdit(g.get("name",PICKS[suggested][0] if suggested else ""))
+        def remove_group():
+            self.groups.pop(key)
+            for game in self.games.values():
+                game["groups"]=[v for v in game.get("groups",[]) if v!=key]
+            if self.lib.get("group")==key:self.save(group="",selected=[])
+        d,f,b=self.editor(self.t("Groupe","Group"),remove_group if key else None)
+        name=QLineEdit(g.get("name",""))
         icons=["◆","★","●","♜","✦","▲"]
         colors=["#D09B41","#EA6482","#67B6EC","#48B79B","#AD85E4"]
         icon=pick(icons,icons.index(g.get("icon",icons[0])),lambda _:None)
         color=pick(["●  "+c for c in colors],colors.index(g.get("color",colors[0])),lambda _:None)
         for k,c in enumerate(colors):color.setItemData(k,QColor(c),Qt.ItemDataRole.ForegroundRole)
-        members,get=self.checklist(self.names,g.get("members",self.lib.get("selected",[])))
+        members,get=self.checklist({i:self.names[i] for i in self.ids},g.get("members",self.lib.get("selected",[])),True)
+        toggle=QPushButton()
+        toggle.setAutoDefault(False)
+        count=QLabel()
+        def select_all():
+            value=Qt.CheckState.Unchecked if len(get())==members.count() else Qt.CheckState.Checked
+            for n in range(members.count()):members.item(n).setCheckState(value)
+        toggle.clicked.connect(select_all)
         f.addRow(self.t("Nom","Name"),name)
         f.addRow(icon,color)
-        f.addRow(members)
+        f.addRow(count,toggle)
+        f.addRow(self.t("Membres","Members"),members)
+        ok=b.button(QDialogButtonBox.StandardButton.Ok)
+        def validate(*_):
+            n=len(get())
+            count.setText(f"{n} / {members.count()}")
+            toggle.setText(self.t("Tout désélectionner","Deselect all") if n==members.count() else self.t("Tout sélectionner","Select all"))
+            ok.setEnabled(bool(name.text().strip() and n))
+        name.textChanged.connect(validate)
+        members.itemChanged.connect(validate)
+        validate()
         f.addRow(b)
         if d.exec() and name.text().strip():
             key=key or uuid4().hex
@@ -817,16 +941,22 @@ class Studio(Helblox):
         worker=self._ar_workers.get(self.names[i])
         self.retrying.discard(i)
         if worker:worker.stop(0)
+        self._ar_statuses.pop(self.names[i],None)
 
     def cancel_workers(self):
         self.waiting.clear()
         for worker in self._ar_workers.values():worker.stop(0)
+        self._ar_statuses.clear()
 
     def rejoin(self,ids,on):
         for i in ids:
             self.auto[i]=on
             if not on:self.stop_worker(i)
-            elif i in self.owned.values() and i in self.work:self.start_worker(i,self.work[i])
+            elif i in self.owned.values():
+                cfg=self.work.get(i) or self.resolve(i)
+                if cfg:
+                    self.work[i]=cfg
+                    self.start_worker(i,cfg)
         self.save()
         if ids is self.ids:self.reload()
 
@@ -834,10 +964,21 @@ class Studio(Helblox):
         if self.launch_paused or i in self.paused_accounts:return
         name=self.names[i]
         worker=self._ar_workers.get(name)
-        if worker and worker.is_alive():return
-        worker=ar.AutoRejoinWorker(name,cfg,self.manager,on_status=lambda u,s:self._bridge.rejoin_status.emit(u,s))
+        if worker and worker.is_alive() and not worker._stop.is_set():return
+        from rejoin_pc import PCWorker
+        keys=[key for key,uid in self.owned.items() if uid==i]
+        if len(keys)!=1:return
+        worker=PCWorker(name,dict(cfg),self.manager,on_status=lambda u,s:self.worker_event.emit(worker,u,s))
+        worker.bind(i,keys[0],self.evidence)
+        worker.can_resume=lambda: not self.resume_guard
         self._ar_workers[name]=worker
         worker.start()
+
+    def accept_worker_status(self,worker,name,status):
+        if self._ar_workers.get(name) is not worker or self.launch_paused or not self.auto.get(worker.uid):return
+        if worker._stop.is_set() and not status.startswith("ERROR:"):return
+        if worker._process_identity and self.owned.get(worker._process_identity) not in (None,worker.uid):return
+        self._on_rejoin_status(name,status)
 
     def _on_rejoin_status(self,account,status):
         super()._on_rejoin_status(account,status)
@@ -861,10 +1002,11 @@ class Studio(Helblox):
     def progress(self):
         if self.current!="Accounts":return
         t=self.t
-        count=len(set(self.ids).intersection(self.lib.get("selected",[])))
-        self.selection_count.setText(f"{count} / {len(self.ids)} "+t("comptes sélectionnés","accounts selected"))
-        self.select_button.setText(t("Tout désélectionner","Deselect All") if count and count==len(self.ids) else t("Tout sélectionner","Select All"))
-        self.select_button.setEnabled(bool(self.ids))
+        visible=self.visible_ids()
+        count=len(set(visible).intersection(self.lib.get("selected",[])))
+        self.selection_count.setText(f"{count} / {len(visible)} "+t("comptes sélectionnés","accounts selected"))
+        self.select_button.setText(t("Tout désélectionner","Deselect All") if count and count==len(visible) else t("Tout sélectionner","Select All"))
+        self.select_button.setEnabled(bool(visible))
         self.cancel_queue.setVisible(bool(self.busy) and not self.cancel.is_set())
         self.launch_button.setEnabled(bool(count) and not self.busy and not self.stopping)
         prefix=t("Annulé","Cancelled") if self.batch_cancelled else t("Demandes","Requests")
@@ -876,36 +1018,59 @@ class Studio(Helblox):
         self.progress()
 
     def account_state(self,i):
-        if i in self.paused_accounts:return "challenge",self.t("Vérification requise","Verification needed")
+        if i not in self.paused_accounts and i in self.seen and self.connection.get(i)=="active":return "active",self.t("Connecté","Connected")
+        if i in self.paused_accounts:return "challenge",self.t("Vérification humaine requise","Human verification required")
         code=state(i,self.owned,self.seen,self.busy,self.waiting,self.retrying,self.unknown|self.sessions.uncertain)
-        if code=="active":
+        if self.connection.get(i)=="restricted":return "blocked",self.t("Accès restreint","Access restricted")
+        if self.connection.get(i) in ("refused","challenge"):
+            code=self.connection[i]
+        elif code=="active":
             code=self.connection.get(i,"loading" if any(u==i and time()-k[1]<45 for k,u in self.owned.items()) else "unknown")
-        msg={"challenge":("Vérification","Verification"),"refused":("Accès refusé (403)","Access denied (403)"),
-            "disconnected":("Déconnecté","Disconnected"),"active":("Actif","Active"),"inactive":("Inactif","Inactive"),
-            "loading":("En chargement","Loading"),"unknown":("Incertain","Uncertain"),
-            "rejoin":("Reconnexion","Reconnecting")}[code]
+        if code not in ("active","challenge","refused") and self.auto.get(i):
+            detail=self._ar_statuses.get(self.names[i],"")
+            if detail.startswith("ERROR:") and "403" in detail:code="refused"
+            elif detail.startswith(("ERROR:","STOPPED: max retries")):
+                return "blocked",self.t("Reconnexion bloquée","Reconnection blocked")
+            elif detail.startswith(("Launch failed","Waiting: no internet")):
+                return "error",self.t("Échec de connexion","Connection failed")
+        msg={"challenge":("Vérification humaine requise","Human verification required"),"refused":("Accès refusé — HTTP 403","Access denied — HTTP 403"),
+            "disconnected":("Déconnecté","Disconnected"),"active":("Connecté","Connected"),"inactive":("Inactif","Inactive"),
+            "loading":("Connexion en cours","Connecting"),"unknown":("Incertain","Uncertain"),
+            "rejoin":("Reconnexion en cours","Reconnecting")}[code]
         return code,self.t(*msg)
 
+    def update_alert(self,states):
+        errors=sum(code in ("challenge","blocked","error","refused","disconnected","unknown") for code,_ in states.values())
+        color="#EF4444" if any(code in ("challenge","blocked") for code,_ in states.values()) else "#F59E0B"
+        tip=self.t(f"{errors} compte{'s' if errors>1 else ''} en alerte",f"{errors} account{'s' if errors>1 else ''} with alerts") if errors else ""
+        nav=self.nav["Accounts"]
+        if nav.toolTip()!=tip:nav.setToolTip(tip)
+        style=f"background:{color};border-radius:5px;border:none;"
+        if errors and self.alert_dot.styleSheet()!=style:self.alert_dot.setStyleSheet(style)
+        self.alert_dot.setVisible(bool(errors))
+
+    def resume_message(self):
+        return self.t("Auto Rejoin suspendu : mode multi-comptes indisponible. Pour le réactiver, quittez tous les clients Roblox puis redémarrez HELBLOX.",
+                      "Auto Rejoin paused: multi-account mode unavailable. To resume, exit all Roblox clients, then restart HELBLOX.")
+
     def update_status(self):
-        if hasattr(self,"alert_dot"):
-            self.alert_dot.setVisible(bool(self.paused_accounts.intersection(self.names)))
-            self.nav["Accounts"].setToolTip(self.t("Vérification humaine requise","Human verification required") if self.paused_accounts else "")
+        states={i:self.account_state(i) for i in self.names}
+        if hasattr(self,"alert_dot"):self.update_alert(states)
         self.update_stop()
         self.progress()
         if self.current=="Accounts":
+            self.resume_warning.setVisible(self.resume_guard)
             masked={self.owned.get(k[:2]) for k in self.placement.hidden}
             self.reveal_button.setVisible(bool(masked.intersection(self.ids)))
             for i,label in self.status.items():
-                if i in self.paused_accounts:
-                    label.setText(self.t("● Vérification requise","● Verification needed"))
-                    label.setStyleSheet("color:#ed354d;font-weight:600")
-                    label.setToolTip(self.t("Validez dans Roblox, puis ••• → Reprendre","Verify in Roblox, then ••• → Resume"))
-                    continue
-                code,message=self.account_state(i)
+                if i not in states:continue
+                code,message=states[i]
                 suffix=self.t(" · masqué"," · hidden") if i in masked else ""
-                status_text="●  "+message+suffix
+                color={"active":"#35C76B","inactive":"#EF4444","challenge":"#EF4444","blocked":"#EF4444"}.get(code,"#F59E0B")
+                status_text=f'<span style="color:{color}">●</span>  {message}{suffix}'
                 if label.text()!=status_text:label.setText(status_text)
-                label.setToolTip(self.t("Connexion acceptée dans le journal du client","Connection accepted in the client log") if code=="active" else "")
+                tip=self.t("Validez dans Roblox, puis ••• → Reprendre","Verify in Roblox, then ••• → Resume") if code=="challenge" else message
+                if label.toolTip()!=tip:label.setToolTip(tip)
                 style="color:"+self.colors[4 if code=="inactive" else 7]
                 if label.styleSheet()!=style:label.setStyleSheet(style)
         if self.current=="MultiView":self.board.update()
@@ -917,6 +1082,10 @@ class Studio(Helblox):
         if not self.confirm(self.t(
             f"Fermer {n} session(s) gérée(s) et annuler les lancements et reconnexions ? Les clients encore actifs après 4 s seront arrêtés.",
             f"Close {n} managed session(s) and cancel launches and reconnects? Clients still running after 4 s will be terminated.")):return
+        # A dispatched protocol request may outlive both the worker and its
+        # short-lived launcher. Keep observing through the launch tracking window.
+        in_flight=bool(self.retrying or self.busy or self.sent or self.gate.pending or
+                       any(deadline>monotonic() for deadline in self.gate.until.values()))
         self.stopping=self.launch_paused=True
         self.epoch+=1
         self.cancel.set()
@@ -927,7 +1096,7 @@ class Studio(Helblox):
         self.cancel_workers()
         self.update_stop()
         drain=Drain()
-        if self.sent or self.gate.pending:drain.until=monotonic()+12
+        if in_flight:drain.until=monotonic()+30
         def verify():
             self.track()
             pending=bool(self.gate.pending or any(w.is_alive() for w in self._ar_workers.values()))
@@ -955,13 +1124,17 @@ class Studio(Helblox):
             self.toast(self.t("File déjà en cours","Queue already running"))
             return
         self.track()
+        if self.resume_guard:
+            self.toast(self.t("Sessions récupérées : mode multi indisponible tant que Roblox reste ouvert.",
+                              "Sessions recovered: multi-client mode unavailable while Roblox remains open."))
+            return
         jobs=[]
         invalid=0
         for i in dict.fromkeys(ids):
             if i in self.paused_accounts:continue
             if i not in self.names or i in self.busy or i in self.waiting or i in self.owned.values():continue
             w=self._ar_workers.get(self.names[i])
-            if w and w.is_alive():continue
+            if w and w.is_alive() and i not in self.retrying:continue
             cfg=self.resolve(i,key)
             if not cfg or not i.isdecimal():
                 invalid+=1
@@ -973,6 +1146,7 @@ class Studio(Helblox):
         if not jobs:
             self.toast(self.t("Aucun nouveau compte à lancer","No new account to launch"))
             return
+        if not self.prepare_graphics():return
         if len(jobs)>1 and not account_actions.is_multi_roblox_running():
             self._restore_multi_roblox()
             if not account_actions.is_multi_roblox_running():
@@ -986,6 +1160,10 @@ class Studio(Helblox):
         epoch=self.epoch
         for i,name,cfg in jobs:
             self.unknown.discard(i)
+            self.retrying.discard(i)
+            self._ar_statuses.pop(name,None)
+            previous=self._ar_workers.pop(name,None)
+            if previous:previous.stop(0)
             self.busy.add(i)
             self.work[i]=cfg
         self.update_status()
@@ -1049,7 +1227,7 @@ class Studio(Helblox):
         self.game_picker=combo
         combo.setIconSize(QSize(32,32))
         mode=pick([t("Même destination","Same destination"),t("Destinations individuelles","Individual destinations")],int(self.lib.get("individual",False)),lambda k:self.destination_change(individual=bool(k)))
-        launch=self.primary(t("▶  Lancer la sélection","▶  Launch Selected"),lambda:self.launch(self.lib.get("selected",[])))
+        launch=self.primary(t("▶  Lancer la sélection","▶  Launch Selected"),lambda:self.launch([i for i in self.visible_ids() if i in self.lib.get("selected",[])]))
         self.launch_button=launch
         row(form,mode,combo,launch)
         if self.lib.get("individual"):combo.setEnabled(False)
@@ -1281,17 +1459,68 @@ class Studio(Helblox):
 
     def track(self):
         if self.testing:return
+        from sessions import restore_records,fingerprints
+        if not self.restored_once and self.names:
+            saved=prefs.get("hb_live_launches",[])
+            # Do not open logs of dozens of windowless tray helpers on startup.
+            players=live_players()
+            visible_pids={p for p,b,h in inventory() if h}
+            restored=restore_records(self.manager,players,self.names,saved,visible_pids) if saved else set()
+            self.resume_guard=bool(len(visible_pids)>1 and restored and not account_actions.is_multi_roblox_running())
+            if self.resume_guard:
+                self.toast(self.t("Auto Rejoin suspendu — voir Comptes","Auto Rejoin paused — see Accounts"))
+                self.event_log("Sessions restored; multi-client launches on hold")
+            self.restored_once=True
+            self.last_fingerprints=saved
+            for uid in restored:
+                cfg=self.resolve(uid)
+                if cfg:
+                    self.work[uid]=cfg
+                    self.waiting.add(uid)
+        if self.resume_guard and not self.stopping and not self.owned:
+            if not account_actions.is_roblox_running() and not self.launch_paused:
+                self._restore_multi_roblox()
+            self.resume_guard=not account_actions.is_multi_roblox_running()
         records=self.manager.get_launch_records()
         if not records and not self.owned:
             self.update_stop()
             return
         tracked=self.sessions.scan(records,live_players())
         windows=inventory()
-        self.connection=self.evidence.poll(self.sessions.tokens)
+        self.connection=self.evidence.poll(self.sessions.tokens,
+            {k[:2] for k in windows if k[2] and k[:2] not in tracked},records)
+        current=fingerprints(self.sessions.tokens)
+        if current!=getattr(self,"last_fingerprints",[]):
+            prefs.save("hb_live_launches",current)
+            self.last_fingerprints=current
+        bindings=confirmed_windows(windows,self.sessions,self.evidence.conflicts)
+        from layout import eligible
+        import win32gui
+        preview=set()
+        for k,uid in bindings.items():
+            try:
+                if windows[k][1] and eligible(k[2]):preview.add(uid)
+            except win32gui.error:pass
+        if bindings!=self.bindings or preview!=self.preview:
+            self.bindings=bindings
+            self.preview=preview
+            self.placement.identities=bindings
+            for store in (self.placement.goal,self.placement.original):
+                for k in set(store)-bindings.keys():store.pop(k,None)
+            self.watch.clear()
+            self.watch.signature=None
+            if self.current=="MultiView":self.board.update()
         self.acknowledged.intersection_update(tracked)
         for key,uid in tracked.items():
             if self.connection.get(uid)=="challenge" and key not in self.acknowledged:self.pause_account(uid)
-            elif self.connection.get(uid)=="active":self.acknowledged.discard(key)
+            elif self.connection.get(uid)=="active":
+                self.acknowledged.discard(key)
+                # The launch guard protects pending requests, not future disconnects.
+                with self.gate.lock:
+                    if uid not in self.gate.pending:self.gate.until.pop(uid,None)
+                self.retrying.discard(uid)
+                if uid in self.names:
+                    self._ar_statuses.pop(self.names[uid],None)
         self.seen={tracked[k[:2]] for k in windows if k[2] and k[:2] in tracked and same(k)}
         self.grid_ready.intersection_update(windows)
         if not windows:self.placement.goal.clear()
@@ -1304,11 +1533,11 @@ class Studio(Helblox):
                 if uid in self.lib.get("excluded",[]):continue
                 if uid in self.lib.get("hidden_explicit",[]) and uid not in self.revealed:continue
                 try:
-                    if same(k) and win32gui.GetWindowPlacement(k[2])[1]==win32con.SW_SHOWMAXIMIZED:
+                    if self.include(k) and self.verified(k) and win32gui.GetWindowPlacement(k[2])[1]==win32con.SW_SHOWMAXIMIZED:
                         self.placement.original.setdefault(k,(win32gui.GetWindowPlacement(k[2]),win32gui.GetWindowRect(k[2])))
                         show_window_async(k[2],win32con.SW_RESTORE)
                         self.watch.signature=None
-                    if time()-k[1]>15:self.grid_ready.add(k)
+                    if k in bindings and time()-k[1]>15:self.grid_ready.add(k)
                 except win32gui.error:pass
         for uid,stamp in list(self.sent.items()):
             if uid in tracked.values() or monotonic()-stamp>45:
@@ -1318,20 +1547,28 @@ class Studio(Helblox):
                     self.unknown.add(uid)
         self.unknown.difference_update(tracked.values())
         self.arm_workers()
+        interval=850 if self.retrying else 2500
+        if self.scan.interval()!=interval:self.scan.setInterval(interval)
         self.placement.hidden.intersection_update(k for k in self.placement.hidden if k[:2] in tracked and same(k))
         self.revealed.intersection_update(tracked.values())
+        self.revealed.update(set(self.lib.get("excluded",[])).intersection(tracked.values()))
         if self.owned==tracked:
             hidden=set(self.lib.get("hidden_explicit",[])).intersection(tracked.values())-self.revealed
             if hidden and not all(any(self.owned.get(k[:2])==i for k in self.placement.hidden) for i in hidden):
                 self.visibility("hide",hidden,False)
             self.update_status()
             return
+        # A late launch may arrive after the queue timeout. Arm it once on
+        # its transition to a live identity, never on a steady polling tick.
+        if not self.stopping and not self.launch_paused:
+            for uid in set(tracked.values())-set(self.owned.values()):
+                if uid in self.work and self.auto.get(uid) and uid not in self.busy:
+                    self.waiting.add(uid)
         self.owned=tracked
         if self.stopping:
             self.update_status()
             return
         self.arm_workers()
-        self.placement.identities={pid:self.names[i].casefold() for (pid,_),i in tracked.items() if i in self.names}
         self.watch.signature=None
         hidden=set(self.lib.get("hidden_explicit",[]))-self.revealed
         if hidden:self.visibility("hide",hidden,False)
@@ -1339,16 +1576,23 @@ class Studio(Helblox):
         elif self.placement.goal and tracked:QTimer.singleShot(900,self.arrange)
         self.update_status()
 
+    def verified(self,key):
+        uid=self.bindings.get(key)
+        proc=key[:2]
+        return bool(uid and uid in self.names and self.sessions.clients.get(proc)==uid
+                    and (proc,*self.sessions.tokens.get(proc,())) not in self.evidence.conflicts
+                    and self.sessions.revalidate(proc) and same(key))
+
     def include(self,key):
-        i=self.owned.get(key[:2])
-        return (i in self.names and i not in self.lib.get("excluded",[])) if i else key[:2] not in self.external_excluded
+        uid=self.bindings.get(key)
+        return uid in self.names and uid not in self.lib.get("excluded",[])
 
     def _on_headless_update(self,rows):
         # The legacy scanner cannot establish ownership.
         return
 
     def control(self,action,all_windows=False):
-        self.visibility(action,self.ids if all_windows else self.lib.get("selected",[]),False)
+        self.visibility(action,self.ids if all_windows else self.lib.get("selected",[]),action=="show")
 
     def visibility(self,action,ids,persist=True):
         if action=="show":self.revealed.update(set(ids).intersection(self.owned.values()))
@@ -1357,7 +1601,7 @@ class Studio(Helblox):
             hidden=set(self.lib.get("hidden_explicit",[]))
             self.save(hidden_explicit=list(hidden.union(ids) if action=="hide" else hidden.difference(ids)))
         if not self.testing:
-            targets={k for k in inventory() if self.owned.get(k[:2]) in ids}
+            targets={k for k in inventory() if self.bindings.get(k) in ids and self.include(k)}
             self.placement.control(targets,action)
             if action=="show" and (self.auto_grid or self.placement.goal):QTimer.singleShot(400,self.arrange)
         if self.current=="MultiView":self.board.update()
@@ -1396,16 +1640,25 @@ class Studio(Helblox):
 
     def refresh_inclusion(self,keys,on):
         if not on and not self.testing:
-            targets={k for k in inventory() if k[:2] in keys and k[2] and same(k)}
+            targets={k for k in inventory() if k[:2] in keys and self.verified(k)}
             self.revealed.update(self.owned[k] for k in keys if k in self.owned)
-            for k in targets:
-                self.placement.goal.pop(k,None)
-                self.placement.original.pop(k,None)
-            self.placement.control(targets,"show")
         self.watch.clear()
+        if not on and not self.testing:
+            self.placement.control(targets,"show")
+            for k in targets:self.placement.release_window(k)
         self.watch.signature=None
         self.board.update()
-        if self.auto_grid or self.placement.goal or on:self.arrange()
+        if self.testing:return
+        if not self.auto_grid and (self.placement.goal or on):self.arrange()
+        if self.auto_grid or self.lock_size:self.check_windows()
+
+        if not on:
+            for target in targets:
+                uid=self.bindings.get(target)
+                def after_grid(k=target,expected=uid):
+                    if expected in self.lib.get("excluded",[]) and self.bindings.get(k)==expected:
+                        self.placement.uncover(k)
+                QTimer.singleShot(450,self,after_grid)
 
     def view_MultiView(self,box):
         t=self.t
@@ -1446,19 +1699,12 @@ class Studio(Helblox):
             self.save(excluded=[])
             self.reorder(list(self.names)+[i for i in self.lib["order"] if i not in self.names])
         def included():
-            m=QMenu(self)
+            m=InclusionMenu(self)
             for i in self.ids:
                 a=m.addAction(self.names[i])
                 a.setCheckable(True)
                 a.setChecked(i not in self.lib.get("excluded",[]))
-                a.triggered.connect(partial(self.exclude,i))
-            if not self.testing:
-                for key in inventory():
-                    if not key[2] or key[:2] in self.owned or not same(key):continue
-                    a=m.addAction(t("Fenêtre externe","External window")+f" · PID {key[0]}")
-                    a.setCheckable(True)
-                    a.setChecked(key[:2] not in self.external_excluded)
-                    a.triggered.connect(partial(self.include_external,key[:2]))
+                a.toggled.connect(lambda on,uid=i:self.exclude(uid,on))
             m.exec(QCursor.pos())
             m.deleteLater()
         row(box,button(t("Fenêtres incluses","Included windows"),included),None,undo,button(t("Réinitialiser","Reset"),reset))
@@ -1466,28 +1712,41 @@ class Studio(Helblox):
             (t("Tout masquer","Hide All"),"hide",True),(t("Tout afficher","Show All"),"show",True),
             )])
 
-    def include_external(self,key,on):
-        if on:self.external_excluded.discard(key)
-        else:self.external_excluded.add(key)
-        self.refresh_inclusion({key},on)
-
-    def view_Optimizer(self,box):
+    def graphics_profile(self):
         import psutil
-        t=self.t
         mode=self.lib.get("mode",0 if prefs.get("hb_smart",False) else 1)
         n=max(1,len(self.lib.get("selected",[])))
         capacity=min(psutil.cpu_count() or 2,psutil.virtual_memory().total/2**30/2)
         rec=0 if n>=capacity else 1 if n>=capacity/2 else 2
         chosen=rec if mode==0 else self.lib.get("profile",1)
+        values=[[15,1],[30,1],[60,5],self.lib.get("gaming",[120,10])]
+        return mode,chosen,values
+
+    def prepare_graphics(self):
+        mode,chosen,values=self.graphics_profile()
+        if mode==2 or self.testing:return True
+        if not any(k in self.lib for k in ("mode","profile")) and not prefs.get("hb_requested"):return True
+        try:
+            graphics.ensure(self.data_dir,values[chosen][:])
+            return True
+        except Exception:
+            QMessageBox.warning(self,"HELBLOX",self.t(
+                "Lancement suspendu : réglages graphiques non confirmés. Vérifiez Optimisation et réessayez quand Roblox est fermé.",
+                "Launch paused: graphics settings not confirmed. Check Optimizer and retry when Roblox is closed."))
+            return False
+
+    def view_Optimizer(self,box):
+        import psutil
+        t=self.t
+        mode,chosen,values=self.graphics_profile()
         row(box,selector([t("Automatique","Automatic"),t("Manuel","Manual"),t("Désactivé","Disabled")],mode,lambda k:self.destination_change(mode=k)),None,QLabel(t("Cibles · pas des mesures","Targets · not measured"),objectName="muted"))
         grid=QGridLayout()
         box.addLayout(grid,1)
-        values=[[15,1],[30,1],[60,5],self.lib.get("gaming",[120,10])]
         def choose(k):
             if k!=3:
                 self.destination_change(mode=1,profile=k)
                 return
-            dialog,form,buttons=self.editor("Gaming")
+            dialog,form,buttons=self.editor(t("Jeu","Gaming"))
             fps=QSpinBox()
             fps.setRange(0,999)
             fps.setSpecialValueText(t("Sans limite supplémentaire","No additional cap"))
@@ -1501,7 +1760,7 @@ class Studio(Helblox):
             form.addRow(buttons)
             if dialog.exec():self.destination_change(gaming=[fps.value(),quality.value()],profile=3,mode=1)
             else:self.reload()
-        for k,title in enumerate(["Extreme","Farm","Eco","Gaming"]):
+        for k,title in enumerate([t("Extrême","Extreme"),"Farm",t("Éco","Eco"),t("Jeu","Gaming")]):
             fps,q=values[k]
             scene=Scene(self,4+k,title,partial(choose,k),subtitle=f"{fps or '∞'} FPS  ·  {q}/10")
             scene.setCheckable(True)
@@ -1525,7 +1784,8 @@ class Studio(Helblox):
                     import json
                     backup=self.data_dir/"graphics-original.json"
                     target[0]=json.loads(backup.read_bytes())["original"][0] if backup.exists() else graphics.read(path.read_bytes())[0]
-                if target or (self.data_dir/"graphics-original.json").exists():graphics.change(self.data_dir,target)
+                if target:graphics.change(self.data_dir,target,reapply=True)
+                elif (self.data_dir/"graphics-original.json").exists():graphics.change(self.data_dir)
                 prefs.save("hb_requested",target)
                 read()
                 self.toast(t("Préférences appliquées","Settings applied"))
@@ -1577,7 +1837,13 @@ class Studio(Helblox):
             prefs.save("hb_english",bool(k))
             self.tray_menu()
             self.reload()
-        pick=selector(["🌐  Français","🌐  English"],int(self.language.english),language)
+        from glass import Languages
+        pick=Languages(self)
+        pick.addItem(pick.globe,"Français")
+        pick.addItem(pick.globe,"English")
+        pick.setCurrentIndex(int(self.language.english))
+        pick.currentIndexChanged.connect(language)
+        pick.setMinimumHeight(34)
         pick.setFixedWidth(152)
         pick.setStyleSheet("background:transparent;border:none")
         return pick
@@ -1628,8 +1894,10 @@ class Studio(Helblox):
         def events():
             path=self.data_dir/"events.log"
             log.setPlainText(path.read_text(encoding="utf-8")[-12000:] if path.exists() else "—")
-        row(details,button("Console",console),button(t("Diagnostic","Diagnostics"),events),
-            button(t("Mentions légales","Legal notices"),self.licenses))
+        row(details,button("Console",console),button(t("Diagnostic","Diagnostics"),events))
+        legal=button(t("Licences et mentions légales","Licenses and legal notices"),self.licenses)
+        legal.setStyleSheet("border:none;background:transparent;text-decoration:underline;font-size:13px")
+        details.addWidget(legal,0,Qt.AlignmentFlag.AlignLeft)
         advanced.hide()
         box.addWidget(button(t("⌄  Options avancées","⌄  Advanced"),lambda:(console(),advanced.setVisible(not advanced.isVisible()))))
         box.addWidget(advanced)
@@ -1646,6 +1914,7 @@ class Studio(Helblox):
             assert self.testing and not self.manager.accounts
             from updates import version,key
             from Crypto.Signature import eddsa
+            assert key().curve=="Ed25519"
             assert version("2.10")>version("2.9")
             assert account_actions.get_launch_delay_seconds({})==1.0
             assert account_actions.get_launch_delay_seconds({"launch_delay_seconds":.5})==.5
@@ -1675,7 +1944,49 @@ class Studio(Helblox):
                 app.processEvents()
                 pix=self.grab()
                 if captures:assert pix.save(str(Path(captures)/(name+".png")))
+            self.go("Accounts")
+            def fill_group(label,count):
+                dialog=app.activeModalWidget()
+                dialog.findChild(QLineEdit).setText(label)
+                items=dialog.findChild(QListWidget)
+                for k in range(items.count()):
+                    items.item(k).setCheckState(Qt.CheckState.Checked if k<count else Qt.CheckState.Unchecked)
+                dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+            for label,n in (("Pair",2),("Team",8),("Renamed",8)):
+                QTimer.singleShot(20,partial(fill_group,label,n))
+                if label=="Renamed":self.edit_group(self.lib["group"])
+                else:next(b for b in self.custom["Accounts"].findChildren(QPushButton) if b.text()=="+").click()
+                assert len(self.visible_ids())==n and len(self.lib["selected"])==n
+                assert prefs.get("hb_library")["groups"][self.lib["group"]]["name"]==label
+                self.select_all()
+                assert not self.lib["selected"]
+                self.select_all()
+                assert len(self.lib["selected"])==n
+            assert len(self.groups)==3 and len(self.ids)==12
+            def confirm_delete():
+                dialog=app.activeModalWidget()
+                buttons=dialog.findChild(QDialogButtonBox)
+                next(b for b in buttons.buttons() if buttons.buttonRole(b)==QDialogButtonBox.ButtonRole.DestructiveRole).click()
+            self.confirm=lambda *_:True
+            QTimer.singleShot(20,confirm_delete)
+            self.edit_group(self.lib["group"])
+            del self.confirm
+            assert len(self.groups)==2 and len(self.ids)==12 and not self.lib["group"]
+            self.group("")
+            self.save(selected=self.ids[:4])
             self.go("MultiView")
+            def menu_toggle():
+                menu=app.activePopupWidget()
+                from PySide6.QtGui import QMouseEvent
+                pt=menu.actionGeometry(menu.actions()[3]).center()
+                for kind in (QEvent.Type.MouseButtonPress,QEvent.Type.MouseButtonRelease):
+                    app.sendEvent(menu,QMouseEvent(kind,pt.toPointF(),menu.mapToGlobal(pt).toPointF(),Qt.MouseButton.LeftButton,Qt.MouseButton.LeftButton if kind==QEvent.Type.MouseButtonPress else Qt.MouseButton.NoButton,Qt.KeyboardModifier.NoModifier))
+                menu.close()
+            inc=next(b for b in self.custom["MultiView"].findChildren(QPushButton) if b.text()=="Included windows")
+            for excluded in (True,False):
+                QTimer.singleShot(20,menu_toggle)
+                inc.click()
+                assert ("4" in self.lib.get("excluded",[]))==excluded
             for uid,on,count in (("4",False,11),("4",True,12),("4",False,11),("7",False,10),("4",True,11),("7",True,12)):
                 self.exclude(uid,on)
                 self.board.grab()
@@ -1714,6 +2025,11 @@ class Studio(Helblox):
                 self.go("Home")
                 app.processEvents()
                 capture(self,"Theme-"+str(k+1))
+                def close_popup():
+                    popup=app.activePopupWidget()
+                    if popup:popup.close()
+                QTimer.singleShot(35,close_popup)
+                self.hero.picker.showPopup()
                 self.go("About")
                 app.processEvents()
                 self.grab()
@@ -1789,10 +2105,7 @@ class Studio(Helblox):
             capture(self,"FR-Settings")
             self.go("MultiView")
             witness=(87654321,123.0,41)
-            assert self.include(witness)
-            self.include_external(witness[:2],False)
-            assert not self.include(witness) and self.include((witness[0],124.0,41))
-            self.include_external(witness[:2],True)
+            assert not self.include(witness)
             capture(self,"FR-MultiView")
             self.go("Settings")
             self._ensure_page_built(5)
@@ -1808,7 +2121,7 @@ class Studio(Helblox):
             assert not self.logo.tick.isActive()
             self.manager.accounts.clear()
             Studio.passed=True
-            print("PASS 2.5")
+            print("PASS 2.6")
         except Exception:
             traceback.print_exc()
             (self.data_dir.parent/"helblox-v2-smoke-failure.txt").write_text(traceback.format_exc())

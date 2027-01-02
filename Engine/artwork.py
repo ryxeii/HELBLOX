@@ -9,7 +9,7 @@ from solar import sun_mask
 
 ROOT=Path(getattr(sys,"_MEIPASS",Path(__file__).resolve().parents[1]))
 ART=ROOT/"Engine"/"art"
-CACHE=ROOT/"masks" if getattr(sys,"frozen",False) else ROOT/".cache"/"hb-source-25"/"masks"
+CACHE=ROOT/"masks" if getattr(sys,"frozen",False) else ROOT/".cache"/"hb-source-26"/"masks"
 SMOOTH=Qt.TransformationMode.SmoothTransformation
 RGBA=QImage.Format.Format_RGBA8888
 

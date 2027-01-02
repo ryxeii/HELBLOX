@@ -1,5 +1,5 @@
 param([switch]$Versioned)
-$dist='out/2.5/Final'
+$dist='out/2.6-rc/Final'
 $ErrorActionPreference='Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 $env:PYINSTALLER_CONFIG_DIR=Join-Path (Get-Location) '.cache/pyinstaller'
@@ -10,12 +10,8 @@ $env:TEMP=$env:TMP
 $python='RobloxAccountManager\.venv\Scripts\python.exe'
 & $python Engine/prepare.py
 if ($LASTEXITCODE) {throw 'prepare'}
-& $python -m PyInstaller --log-level WARN --workpath .cache/hb-build-25 --distpath $dist Engine/HELBLOX.spec
+& $python -m PyInstaller --log-level WARN --workpath .cache/hb-build-26 --distpath $dist Engine/HELBLOX.spec
 if ($LASTEXITCODE) {throw 'publish'}
-if(Test-Path Engine/admin.py){
-& $python -m PyInstaller --log-level WARN --specpath .cache --workpath .cache/admin-build-25 --distpath $dist --version-file (Resolve-Path Engine/version.txt) --onefile --noconsole --name "HELBLOX Admin" --icon (Resolve-Path .cache/hb-source-25/HELBLOX.ico).Path --add-data "$((Resolve-Path .cache/hb-source-25/HELBLOX.ico).Path);." --add-data "$((Resolve-Path Oxanium.ttf).Path);." Engine/admin.py
-if ($LASTEXITCODE) {throw 'admin'}
-}
 Copy-Item Engine/LICENSE,OFL.txt $dist
 Get-FileHash $dist/*.exe | Format-List Path,Hash
 Copy-Item Engine/PORTABLE.md $dist

@@ -1,6 +1,14 @@
-# HELBLOX 2.5 • Windows x64
+# HELBLOX 2.6 • Windows x64
 
 ## Français
+
+### Passer de 2.5 à 2.6
+1. Quittez HELBLOX depuis la zone de notification. Ne supprimez ni le profil ni l’ancienne version.
+2. Téléchargez HELBLOX_Portable.zip depuis https://ryxeii.github.io/HELBLOX/ et vérifiez que la version proposée est 2.6 ou ultérieure.
+3. Extrayez tout dans un nouveau dossier accessible en écriture. Lancez HELBLOX.exe sous le même compte Windows, sur le même PC. Le profil chiffré existant est réutilisé. Ne copiez pas de cookies.
+4. Vérifiez vos comptes et paramètres avant de changer votre raccourci. Si nécessaire, quittez la nouvelle version et rouvrez l’ancienne. Pour les mises à jour suivantes, activez la recherche automatique dans Paramètres. Le téléchargement requiert votre accord.
+5. Avec des clients ouverts, consultez Comptes : si Auto Rejoin est suspendu, quittez les clients puis redémarrez HELBLOX quand vous serez prêt.
+
 - Point rouge : terminez la vérification humaine dans Roblox, puis Comptes → ••• → Reprendre après vérification. La reconnexion du seul compte concerné est suspendue.
 - Jeux → Ajouter un jeu : recherchez un nom ou saisissez un lien ou Place ID. Les recherches par nom interrogent Roblox. Les liens privés restent visibles dans les champs : masquez ces champs avant toute capture.
 - Masquer tout ne vaut que pour la session. Le masquage individuel explicite depuis MultiView est mémorisé. Les anciens masquages collectifs ne sont pas repris.
@@ -14,6 +22,14 @@
 - Par défaut, la croix masque HELBLOX. Double-cliquer sur son icône pour le rouvrir ; clic droit pour quitter. Licences : Paramètres → Options avancées, LICENSE, OFL.txt et notices. Sources correspondantes dans Sources.
 
 ## English
+
+### Moving from 2.5 to 2.6
+1. Exit HELBLOX from the system tray. Keep the profile and old version.
+2. Download HELBLOX_Portable.zip from https://ryxeii.github.io/HELBLOX/ and check that the offered version is 2.6 or newer.
+3. Extract everything to a new writable folder. Run HELBLOX.exe on the same PC and Windows account. The existing encrypted profile is reused. Do not copy cookies.
+4. Check your accounts and settings before changing your shortcut. If needed, exit the new version and reopen the previous one. Enable automatic checks in Settings for future updates. Downloads require confirmation.
+5. With running clients, check Accounts: if Auto Rejoin is paused, exit the clients and restart HELBLOX when ready.
+
 - Red dot: complete human verification in Roblox, then Accounts → ••• → Resume after verification. Only the affected account is paused.
 - Games → Add game: search Roblox by name or enter a link or Place ID. Private links are visible when editing. Keep them out of screenshots.
 - Hide all is temporary. Explicit per-account hiding in MultiView is remembered. Old bulk hiding is ignored.

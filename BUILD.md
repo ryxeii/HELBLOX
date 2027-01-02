@@ -11,7 +11,7 @@ git clone https://github.com/evanovar/RobloxAccountManager.git RobloxAccountMana
 git -C RobloxAccountManager checkout --detach 90591aa643b1415ff5ffeff4df2f7b9e2a0f2715
 uv sync --project RobloxAccountManager --frozen --group build
 ./Engine/build.ps1 -Versioned
-./out/2.5/Final/HELBLOX.exe --smoke
+./out/2.6-rc/Final/HELBLOX.exe --smoke
 ~~~
 
 [License / Licence](Engine/LICENSE) · [Changelog](CHANGELOG.md). The smoke test uses a separate temporary profile. / Le contrôle utilise un profil temporaire distinct.
